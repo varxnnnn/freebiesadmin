@@ -1,128 +1,160 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class SignupPage extends StatefulWidget {
+  const SignupPage({super.key});
+
   @override
   _SignupPageState createState() => _SignupPageState();
 }
 
 class _SignupPageState extends State<SignupPage> {
-  final _auth = FirebaseAuth.instance;
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController phoneController = TextEditingController();
+  final TextEditingController contactPersonController = TextEditingController();
+  final TextEditingController addressController = TextEditingController();
 
-  final nameController = TextEditingController();
-  final emailController = TextEditingController();
-  final passwordController = TextEditingController();
-  final phoneController = TextEditingController();
-
-  // Sponsor-only fields
-  final contactPersonController = TextEditingController();
-  final addressController = TextEditingController();
-
+  bool loading = false;
   String role = "admin"; // default role
-  final _formKey = GlobalKey<FormState>();
 
-  Future<void> _signup() async {
-    try {
-      UserCredential userCred = await _auth.createUserWithEmailAndPassword(
-        email: emailController.text.trim(),
-        password: passwordController.text.trim(),
+  Future<void> signup() async {
+    if (nameController.text.isEmpty || emailController.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Please fill all required fields")),
       );
+      return;
+    }
 
-      String uid = userCred.user!.uid;
+    setState(() => loading = true);
+
+    try {
+      final now = Timestamp.now();
+      final db = FirebaseFirestore.instance;
+      SharedPreferences prefs = await SharedPreferences.getInstance();
+      String docId = "";
 
       if (role == "admin") {
-        await FirebaseFirestore.instance.collection("admins").doc(uid).set({
-          "name": nameController.text,
-          "email": emailController.text,
-          "phone": phoneController.text,
+        // Create Admin document with auto-generated ID
+        DocumentReference docRef = db.collection("admins").doc();
+        await docRef.set({
+          "name": nameController.text.trim(),
+          "email": emailController.text.trim(),
+          "phone": phoneController.text.trim(),
           "role": "superadmin",
-          "created_at": FieldValue.serverTimestamp(),
-          "updated_at": FieldValue.serverTimestamp(),
+          "created_at": now,
+          "updated_at": now,
         });
+        docId = docRef.id;
+        await prefs.setString('adminId', docId); // save admin ID
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Admin created successfully!")),
+        );
       } else if (role == "sponsor") {
-        await FirebaseFirestore.instance.collection("sponsors").doc(uid).set({
-          "name": nameController.text,
-          "contact_person": contactPersonController.text,
-          "email": emailController.text,
-          "phone": phoneController.text,
-          "address": addressController.text,
+        // Create Sponsor document
+        DocumentReference docRef = db.collection("sponsors").doc();
+        await docRef.set({
+          "name": nameController.text.trim(),
+          "contact_person": contactPersonController.text.trim(),
+          "email": emailController.text.trim(),
+          "phone": phoneController.text.trim(),
+          "address": addressController.text.trim(),
           "status": "active",
-          "created_at": FieldValue.serverTimestamp(),
-          "updated_at": FieldValue.serverTimestamp(),
+          "created_at": now,
+          "updated_at": now,
         });
+        docId = docRef.id;
+        await prefs.setString('sponsorId', docId); // save sponsor ID
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Sponsor created successfully!")),
+        );
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Signup Successful!")),
-      );
+      // Optionally: clear fields
+      nameController.clear();
+      emailController.clear();
+      phoneController.clear();
+      contactPersonController.clear();
+      addressController.clear();
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Error: $e")),
+        SnackBar(content: Text("Error creating account: $e")),
       );
+    } finally {
+      setState(() => loading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text("Signup")),
-      body: Padding(
-        padding: EdgeInsets.all(16.0),
-        child: Form(
-          key: _formKey,
-          child: ListView(
+      appBar: AppBar(title: const Text("Signup")),
+      body: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
             children: [
-              // Role selector
+              const SizedBox(height: 40),
+              Text("Create Account", style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 10),
+              const Text("Sign up to get started", style: TextStyle(color: Colors.grey)),
+              const SizedBox(height: 30),
+              // Role Selector
               DropdownButtonFormField<String>(
                 value: role,
-                decoration: InputDecoration(labelText: "Select Role"),
-                items: ["admin", "sponsor"]
-                    .map((r) => DropdownMenuItem(value: r, child: Text(r)))
-                    .toList(),
-                onChanged: (val) {
-                  setState(() {
-                    role = val!;
-                  });
-                },
+                items: const [
+                  DropdownMenuItem(value: "admin", child: Text("Admin")),
+                  DropdownMenuItem(value: "sponsor", child: Text("Sponsor")),
+                ],
+                onChanged: (val) => setState(() => role = val!),
+                decoration: const InputDecoration(labelText: "Role", border: OutlineInputBorder()),
               ),
-
-              // Common fields
-              TextFormField(
+              const SizedBox(height: 20),
+              TextField(
                 controller: nameController,
-                decoration: InputDecoration(labelText: "Name"),
+                decoration: const InputDecoration(labelText: "Name", border: OutlineInputBorder()),
               ),
-              TextFormField(
+              const SizedBox(height: 20),
+              TextField(
                 controller: emailController,
-                decoration: InputDecoration(labelText: "Email"),
+                decoration: const InputDecoration(labelText: "Email", border: OutlineInputBorder()),
               ),
-              TextFormField(
-                controller: passwordController,
-                obscureText: true,
-                decoration: InputDecoration(labelText: "Password"),
-              ),
-              TextFormField(
+              const SizedBox(height: 20),
+              TextField(
                 controller: phoneController,
-                decoration: InputDecoration(labelText: "Phone"),
+                decoration: const InputDecoration(labelText: "Phone", border: OutlineInputBorder()),
               ),
-
-              // Sponsor-only fields
+              const SizedBox(height: 20),
+              // Conditional fields for Sponsor
               if (role == "sponsor") ...[
-                TextFormField(
+                TextField(
                   controller: contactPersonController,
-                  decoration: InputDecoration(labelText: "Contact Person"),
+                  decoration: const InputDecoration(labelText: "Contact Person", border: OutlineInputBorder()),
                 ),
-                TextFormField(
+                const SizedBox(height: 20),
+                TextField(
                   controller: addressController,
-                  decoration: InputDecoration(labelText: "Address"),
+                  decoration: const InputDecoration(labelText: "Address", border: OutlineInputBorder()),
                 ),
+                const SizedBox(height: 20),
               ],
-
-              SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: _signup,
-                child: Text("Sign Up"),
-              )
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  onPressed: loading ? null : signup,
+                  child: loading
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : const Text("Sign Up"),
+                ),
+              ),
+              const SizedBox(height: 20),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text("Already have an account? Login"),
+              ),
             ],
           ),
         ),

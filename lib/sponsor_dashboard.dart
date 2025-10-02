@@ -1,53 +1,70 @@
+import 'package:admin/sponsor/rewards_page.dart';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../login_page.dart';
+import 'sponsor/create_activity_page.dart';
+import 'sponsor/users_page.dart';
+import 'sponsor/reports_page.dart';
+import 'sponsor/profile_page.dart';
 
-class SponsorDashboard extends StatelessWidget {
-  final String uid;
-  SponsorDashboard({required this.uid});
+class SponsorDashboard extends StatefulWidget {
+  const SponsorDashboard({super.key});
 
-  final rewardController = TextEditingController();
+  @override
+  _SponsorDashboardState createState() => _SponsorDashboardState();
+}
 
-  Future<void> addReward(String title) async {
-    await FirebaseFirestore.instance.collection("sponsor_rewards").add({
-      "title": title,
-      "status": "active",
-      "created_at": FieldValue.serverTimestamp()
+class _SponsorDashboardState extends State<SponsorDashboard> {
+  int _selectedIndex = 0;
+
+  final List<Widget> _pages = const [
+    ActivityDashboard(),
+    SponsorRewardsPage(),
+    UsersPage(),
+    ReportsPage(),
+    ProfilePage(),
+  ];
+
+  void _onItemTapped(int index) {
+    setState(() {
+      _selectedIndex = index;
     });
+  }
+
+  Future<void> logout(BuildContext context) async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.clear();
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text("Sponsor Dashboard")),
-      body: Column(children: [
-        Padding(
-          padding: const EdgeInsets.all(8.0),
-          child: TextField(controller: rewardController, decoration: InputDecoration(labelText: "New Reward")),
-        ),
-        ElevatedButton(
-          onPressed: () => addReward(rewardController.text),
-          child: Text("Add Reward"),
-        ),
-        Expanded(
-          child: StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance.collection("sponsor_rewards").snapshots(),
-            builder: (context, snapshot) {
-              if (!snapshot.hasData) return Center(child: CircularProgressIndicator());
-              var docs = snapshot.data!.docs;
-              return ListView.builder(
-                itemCount: docs.length,
-                itemBuilder: (context, index) {
-                  var data = docs[index].data() as Map<String, dynamic>;
-                  return ListTile(
-                    title: Text(data["title"] ?? "No Title"),
-                    subtitle: Text("Status: ${data["status"]}"),
-                  );
-                },
-              );
-            },
+      appBar: AppBar(
+        title: const Text('Sponsor Dashboard'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            onPressed: () => logout(context),
           ),
-        )
-      ]),
+        ],
+      ),
+      body: _pages[_selectedIndex],
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _selectedIndex,
+        onTap: _onItemTapped,
+        type: BottomNavigationBarType.fixed,
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.create), label: 'Activity'),
+          BottomNavigationBarItem(icon: Icon(Icons.card_giftcard), label: 'Rewards'),
+          BottomNavigationBarItem(icon: Icon(Icons.group), label: 'Users'),
+          BottomNavigationBarItem(icon: Icon(Icons.bar_chart), label: 'Reports'),
+          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
+        ],
+      ),
     );
   }
 }
