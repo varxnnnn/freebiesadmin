@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:math';
 
 class CreateRewardsTab extends StatefulWidget {
   const CreateRewardsTab({super.key});
@@ -12,15 +13,24 @@ class CreateRewardsTab extends StatefulWidget {
 class _CreateRewardsTabState extends State<CreateRewardsTab> {
   final TextEditingController titleController = TextEditingController();
   final TextEditingController descriptionController = TextEditingController();
-  final TextEditingController costController = TextEditingController();
-  final TextEditingController stockController = TextEditingController();
+  final TextEditingController totalQuantityController = TextEditingController();
   final TextEditingController customTypeController = TextEditingController();
+  
+  // Metadata controllers
+  final TextEditingController voucherValueController = TextEditingController();
+  final TextEditingController voucherCurrencyController = TextEditingController();
+  final TextEditingController coinsAmountController = TextEditingController();
+  final TextEditingController productNameController = TextEditingController();
+  final TextEditingController productBrandController = TextEditingController();
+  final TextEditingController productModelController = TextEditingController();
+  final TextEditingController productPriceController = TextEditingController();
+  final TextEditingController productCategoryController = TextEditingController();
 
   bool loading = false;
   String? sponsorId;
 
-  String selectedType = "points";
-  final List<String> rewardTypes = ["points", "coins", "vouchers", "products", "others"];
+  String selectedType = "voucher";
+  final List<String> rewardTypes = ["voucher", "coins", "product"];
 
   @override
   void initState() {
@@ -35,79 +45,243 @@ class _CreateRewardsTabState extends State<CreateRewardsTab> {
     });
   }
 
+  String _generateRandomCode(String type) {
+  final random = Random();
+  final timestamp = DateTime.now().millisecondsSinceEpoch.toString().substring(8);
+  final randomSuffix = random.nextInt(9999).toString().padLeft(4, '0');
+
+  switch (type) {
+    case "voucher":
+      return "VCH-${timestamp}${randomSuffix}";
+    case "coins":
+      return "COIN-${timestamp}${randomSuffix}";
+    case "product":
+      final brandPrefix = productBrandController.text.isNotEmpty
+          ? productBrandController.text.substring(0, min(3, productBrandController.text.length)).toUpperCase()
+          : "PRD";
+      final namePrefix = productNameController.text.isNotEmpty
+          ? productNameController.text.substring(0, min(3, productNameController.text.length)).toUpperCase()
+          : "ITEM";
+      return "${brandPrefix}${namePrefix}-${timestamp}${randomSuffix}";
+    default:
+      return "RWD-${timestamp}${randomSuffix}";
+  }
+}
+
+
+
+  Map<String, dynamic> _buildMetadata() {
+    switch (selectedType) {
+      case "voucher":
+        return {
+          "voucher": {
+            "value": int.tryParse(voucherValueController.text) ?? 0,
+            "currency": voucherCurrencyController.text.isNotEmpty 
+                ? voucherCurrencyController.text 
+                : "INR"
+          }
+        };
+      case "coins":
+        return {
+          "coins": {
+            "amount": int.tryParse(coinsAmountController.text) ?? 0
+          }
+        };
+      case "product":
+        return {
+          "product": {
+            "name": productNameController.text,
+            "brand": productBrandController.text,
+            "model": productModelController.text
+          }
+        };
+      default:
+        return {};
+    }
+  }
+
+  int _getItemValue() {
+    switch (selectedType) {
+      case "voucher":
+        return int.tryParse(voucherValueController.text) ?? 0;
+      case "coins":
+        return int.tryParse(coinsAmountController.text) ?? 0;
+      case "product":
+        return 1; // For products, value represents quantity/unit
+      default:
+        return 0;
+    }
+  }
+
+  Map<String, dynamic> _buildItemMetadata() {
+    switch (selectedType) {
+      case "voucher":
+        return {
+          "voucher": {
+            "value": int.tryParse(voucherValueController.text) ?? 0,
+            "currency": voucherCurrencyController.text.isNotEmpty 
+                ? voucherCurrencyController.text 
+                : "INR"
+          }
+        };
+      case "coins":
+        return {
+          "coins": {
+            "amount": int.tryParse(coinsAmountController.text) ?? 0,
+            "currency": "COINS" // Internal currency for coins
+          }
+        };
+      case "product":
+        return {
+          "product": {
+            "name": productNameController.text,
+            "brand": productBrandController.text,
+            "model": productModelController.text,
+            "price": double.tryParse(productPriceController.text) ?? 0.0,
+            "category": productCategoryController.text.isNotEmpty 
+                ? productCategoryController.text 
+                : "general",
+            "type": "physical_product"
+          }
+        };
+      default:
+        return {};
+    }
+  }
+
+  Future<void> _createRewardItems(String rewardId, int totalQuantity) async {
+    final batch = FirebaseFirestore.instance.batch();
+    final itemsCollection = FirebaseFirestore.instance
+        .collection('sponsor_rewards')
+        .doc(rewardId)
+        .collection('items');
+
+    for (int i = 0; i < totalQuantity; i++) {
+      final itemDocRef = itemsCollection.doc();
+      final code = _generateRandomCode(selectedType);
+      
+      final itemData = {
+        "code": code,
+        "value": _getItemValue(),
+        "status": "available",
+        "assigned_to": null,
+        "activity_id": null,
+        "created_at": FieldValue.serverTimestamp(),
+        "metadata": _buildItemMetadata(),
+      };
+
+      batch.set(itemDocRef, itemData);
+    }
+
+    await batch.commit();
+  }
+
   Future<void> createReward() async {
     if (sponsorId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Sponsor ID not found")),
-      );
+      _showErrorSnackBar("Sponsor ID not found");
       return;
     }
 
-    String typeToSave =
-    selectedType == "others" ? customTypeController.text.trim() : selectedType;
+    if (titleController.text.trim().isEmpty ||
+        descriptionController.text.trim().isEmpty ||
+        totalQuantityController.text.trim().isEmpty) {
+      _showErrorSnackBar("Please fill all required fields");
+      return;
+    }
 
-    if (titleController.text.isEmpty ||
-        descriptionController.text.isEmpty ||
-        typeToSave.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Please fill all required fields")),
-      );
+    // Validate metadata fields based on type
+    bool metadataValid = true;
+    String? errorMessage;
+    switch (selectedType) {
+      case "voucher":
+        metadataValid = voucherValueController.text.trim().isNotEmpty;
+        errorMessage = "Please enter voucher value";
+        break;
+      case "coins":
+        metadataValid = coinsAmountController.text.trim().isNotEmpty;
+        errorMessage = "Please enter coins amount";
+        break;
+      case "product":
+        metadataValid = productNameController.text.trim().isNotEmpty && 
+                       productBrandController.text.trim().isNotEmpty;
+        errorMessage = "Please enter product name and brand";
+        break;
+    }
+
+    if (!metadataValid) {
+      _showErrorSnackBar(errorMessage ?? "Please fill all metadata fields for the selected type");
       return;
     }
 
     setState(() => loading = true);
 
     try {
-      // Generate a unique rewardId that will be the same in both collections
-      final rewardDocRef =
-      FirebaseFirestore.instance.collection('sponsor_rewards').doc();
+      final totalQuantity = int.tryParse(totalQuantityController.text) ?? 0;
+      final rewardDocRef = FirebaseFirestore.instance.collection('sponsor_rewards').doc();
       final rewardId = rewardDocRef.id;
 
       final rewardData = {
-        "reward_id": rewardId,
-        "title": titleController.text,
-        "description": descriptionController.text,
-        "cost_points": int.tryParse(costController.text) ?? 0,
-        "stock": int.tryParse(stockController.text) ?? 0,
-        "type": typeToSave,
-        "status": "active",
         "sponsor_id": sponsorId,
+        "title": titleController.text.trim(),
+        "description": descriptionController.text.trim(),
+        "type": selectedType,
+        "total_quantity": totalQuantity,
+        "available_quantity": totalQuantity,
         "created_at": FieldValue.serverTimestamp(),
-        "updated_at": FieldValue.serverTimestamp(),
-        "expiry_date": DateTime.now().add(const Duration(days: 30)),
+        "status": "active",
+        "metadata": _buildMetadata(),
       };
 
-      // 1️⃣ Save in sponsor_rewards collection with SAME rewardId
+      // Create the main reward document
       await rewardDocRef.set(rewardData);
 
-      // 2️⃣ Also save under sponsor subcollection with SAME rewardId
-      await FirebaseFirestore.instance
-          .collection('sponsors')
-          .doc(sponsorId)
-          .collection('rewards')
-          .doc(rewardId)
-          .set(rewardData);
+      // Create individual reward items in subcollection
+      await _createRewardItems(rewardId, totalQuantity);
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Reward created successfully")),
-      );
-
-      // Clear fields
-      titleController.clear();
-      descriptionController.clear();
-      costController.clear();
-      stockController.clear();
-      customTypeController.clear();
-      setState(() {
-        selectedType = "points";
-      });
+      _showSuccessSnackBar("Reward created successfully with $totalQuantity items");
+      _clearAllFields();
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Error: $e")),
-      );
+      _showErrorSnackBar("Error creating reward: $e");
+    } finally {
+      setState(() => loading = false);
     }
+  }
 
-    setState(() => loading = false);
+  void _showErrorSnackBar(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  void _showSuccessSnackBar(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.green,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _clearAllFields() {
+    titleController.clear();
+    descriptionController.clear();
+    totalQuantityController.clear();
+    voucherValueController.clear();
+    voucherCurrencyController.clear();
+    coinsAmountController.clear();
+    productNameController.clear();
+    productBrandController.clear();
+    productModelController.clear();
+    productPriceController.clear();
+    productCategoryController.clear();
+    setState(() {
+      selectedType = "voucher";
+    });
   }
 
   @override
@@ -115,7 +289,12 @@ class _CreateRewardsTabState extends State<CreateRewardsTab> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Basic Info Section
+          const Text("Basic Information", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 16),
+          
           TextField(
             controller: titleController,
             decoration: const InputDecoration(
@@ -129,28 +308,23 @@ class _CreateRewardsTabState extends State<CreateRewardsTab> {
           ),
           const SizedBox(height: 10),
           TextField(
-            controller: costController,
+            controller: totalQuantityController,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(
-                labelText: "Cost Points", border: OutlineInputBorder()),
+                labelText: "Total Quantity", border: OutlineInputBorder()),
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: stockController,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-                labelText: "Stock", border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 20),
 
-          // Dropdown for reward type
+          // Reward Type Section
+          const Text("Reward Type", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 16),
+          
           DropdownButtonFormField<String>(
             value: selectedType,
             items: rewardTypes
                 .map((type) => DropdownMenuItem(
               value: type,
-              child:
-              Text(type[0].toUpperCase() + type.substring(1)),
+              child: Text(type[0].toUpperCase() + type.substring(1)),
             ))
                 .toList(),
             onChanged: (val) {
@@ -162,16 +336,70 @@ class _CreateRewardsTabState extends State<CreateRewardsTab> {
                 labelText: "Reward Type", border: OutlineInputBorder()),
           ),
 
-          if (selectedType == "others") ...[
+          const SizedBox(height: 20),
+
+          // Metadata Section
+          const Text("Metadata", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 16),
+
+          if (selectedType == "voucher") ...[
+            TextField(
+              controller: voucherValueController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: "Voucher Value", border: OutlineInputBorder()),
+            ),
             const SizedBox(height: 10),
             TextField(
-              controller: customTypeController,
+              controller: voucherCurrencyController,
               decoration: const InputDecoration(
-                  labelText: "Custom Type", border: OutlineInputBorder()),
+                  labelText: "Currency (default: INR)", border: OutlineInputBorder()),
             ),
           ],
 
-          const SizedBox(height: 20),
+          if (selectedType == "coins") ...[
+            TextField(
+              controller: coinsAmountController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: "Coins Amount", border: OutlineInputBorder()),
+            ),
+          ],
+
+          if (selectedType == "product") ...[
+            TextField(
+              controller: productNameController,
+              decoration: const InputDecoration(
+                  labelText: "Product Name *", border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: productBrandController,
+              decoration: const InputDecoration(
+                  labelText: "Brand *", border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: productModelController,
+              decoration: const InputDecoration(
+                  labelText: "Model", border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: productPriceController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: "Price (INR)", border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: productCategoryController,
+              decoration: const InputDecoration(
+                  labelText: "Category (e.g., Electronics, Clothing)", border: OutlineInputBorder()),
+            ),
+          ],
+
+          const SizedBox(height: 30),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(

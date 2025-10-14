@@ -17,7 +17,7 @@ class _CreateActivityPageState extends State<CreateActivityPage> {
   final TextEditingController attemptsController = TextEditingController(text: "1"); // NEW
 
   String selectedType = "quiz";
-  final List<String> activityTypes = ["quiz", "poll", "survey", "game", "others"];
+  final List<String> activityTypes = ["quiz", "poll", "survey", "ads"];
   String? sponsorId;
 
   @override

@@ -21,7 +21,7 @@ class _EditRewardPageState extends State<EditRewardPage> {
   late TextEditingController titleController;
   late TextEditingController descriptionController;
   late TextEditingController costController;
-  late TextEditingController stockController;
+  late TextEditingController availableQuantityController;
   late String status;
   late String type;
 
@@ -33,7 +33,7 @@ class _EditRewardPageState extends State<EditRewardPage> {
     titleController = TextEditingController(text: widget.rewardData['title']);
     descriptionController = TextEditingController(text: widget.rewardData['description']);
     costController = TextEditingController(text: widget.rewardData['cost_points'].toString());
-    stockController = TextEditingController(text: widget.rewardData['stock'].toString());
+    availableQuantityController = TextEditingController(text: widget.rewardData['available_quantity'].toString());
     status = widget.rewardData['status'] ?? 'active';
     type = widget.rewardData['type'] ?? 'points';
   }
@@ -45,7 +45,7 @@ class _EditRewardPageState extends State<EditRewardPage> {
       "title": titleController.text,
       "description": descriptionController.text,
       "cost_points": int.tryParse(costController.text) ?? 0,
-      "stock": int.tryParse(stockController.text) ?? 0,
+      "available_quantity": int.tryParse(availableQuantityController.text) ?? 0,
       "status": status,
       "type": type,
       "updated_at": FieldValue.serverTimestamp(),
@@ -102,9 +102,9 @@ class _EditRewardPageState extends State<EditRewardPage> {
             ),
             const SizedBox(height: 10),
             TextField(
-              controller: stockController,
+              controller: availableQuantityController,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: "Stock"),
+              decoration: const InputDecoration(labelText: "Available Quantity"),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
