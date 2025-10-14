@@ -133,27 +133,29 @@ class _AddQuestionsPageState extends State<AddQuestionsPage> {
         await sponsorActivityRef.collection("questions").doc(qId).set(qDataWithId);
       }
 
-      // 4️⃣ Update reward stock safely in both main collection and sponsor subcollection
+      // 4️⃣ Update reward available_quantity and assign reward items to activity
       final rewardRef = FirebaseFirestore.instance.collection('sponsor_rewards').doc(widget.rewardId);
-      final sponsorRewardRef = FirebaseFirestore.instance
-          .collection('sponsors')
-          .doc(widget.sponsorId)
-          .collection('rewards')
-          .doc(widget.rewardId);
 
       await FirebaseFirestore.instance.runTransaction((transaction) async {
-        // Update main reward stock
+        // Read the current reward data first
         final snapshot = await transaction.get(rewardRef);
-        final currentStock = snapshot['stock'] ?? 0;
-        final newStock = currentStock - widget.allocatedQty;
-        transaction.update(rewardRef, {"stock": newStock < 0 ? 0 : newStock});
-
-        // Update sponsor's reward stock
-        final sponsorSnapshot = await transaction.get(sponsorRewardRef);
-        final sponsorCurrentStock = sponsorSnapshot['stock'] ?? 0;
-        final sponsorNewStock = sponsorCurrentStock - widget.allocatedQty;
-        transaction.update(sponsorRewardRef, {"stock": sponsorNewStock < 0 ? 0 : sponsorNewStock});
+        
+        if (!snapshot.exists) {
+          throw Exception('Reward not found');
+        }
+        
+        final currentQuantity = snapshot.data()?['available_quantity'] ?? 0;
+        final newQuantity = currentQuantity - widget.allocatedQty;
+        
+        // Update the reward with new available quantity
+        transaction.update(rewardRef, {
+          "available_quantity": newQuantity < 0 ? 0 : newQuantity,
+          "updated_at": FieldValue.serverTimestamp(),
+        });
       });
+
+      // 5️⃣ Assign specific reward items to this activity
+      await _assignRewardItemsToActivity(activityId, widget.rewardId, widget.allocatedQty);
 
 
 
@@ -226,5 +228,61 @@ class _AddQuestionsPageState extends State<AddQuestionsPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _assignRewardItemsToActivity(String activityId, String rewardId, int allocatedQty) async {
+    try {
+      // Get available reward items
+      final rewardItemsQuery = await FirebaseFirestore.instance
+          .collection('sponsor_rewards')
+          .doc(rewardId)
+          .collection('items')
+          .where('status', isEqualTo: 'available')
+          .limit(allocatedQty)
+          .get();
+
+      if (rewardItemsQuery.docs.length < allocatedQty) {
+        throw Exception('Not enough available reward items. Available: ${rewardItemsQuery.docs.length}, Required: $allocatedQty');
+      }
+
+      // Update the selected items to assigned status
+      final batch = FirebaseFirestore.instance.batch();
+      
+      for (final doc in rewardItemsQuery.docs) {
+        batch.update(doc.reference, {
+          'status': 'assigned',
+          'activity_id': activityId,
+          'assigned_at': FieldValue.serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+
+      // Also update the activity's reward allocation with the assigned item IDs
+      final assignedItemIds = rewardItemsQuery.docs.map((doc) => doc.id).toList();
+      
+      await FirebaseFirestore.instance
+          .collection('sponsor_activities')
+          .doc(activityId)
+          .update({
+        'reward_allocation.assigned_item_ids': assignedItemIds,
+        'reward_allocation.assigned_at': FieldValue.serverTimestamp(),
+      });
+
+      // Update sponsor's activity as well
+      await FirebaseFirestore.instance
+          .collection('sponsors')
+          .doc(widget.sponsorId)
+          .collection('activities')
+          .doc(activityId)
+          .update({
+        'reward_allocation.assigned_item_ids': assignedItemIds,
+        'reward_allocation.assigned_at': FieldValue.serverTimestamp(),
+      });
+
+    } catch (e) {
+      print('Error assigning reward items: $e');
+      rethrow;
+    }
   }
 }
